@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grace Church</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5fb;--card:#fff;--ink:#17163a;--brand:#3b2a8c;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#121128;--card:#1d1c3a;--ink:#eeedfb;--brand:#8f7cf0;--on:#121128}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px}
+header{background:var(--brand);color:var(--on);border-radius:120px 120px 16px 16px;padding:40px 20px 20px;text-align:center;border-bottom:6px solid #f2b632}
+h1,h2{margin:0 0 6px;line-height:1.2}h2{font-size:1.1rem}
+section{background:var(--card);border-radius:14px;padding:16px;margin-top:12px;overflow-wrap:anywhere}
+input,textarea,button{font:inherit;width:100%;padding:11px;border-radius:10px;margin-top:8px}
+input,textarea{border:1px solid #888;background:var(--card);color:var(--ink)}
+button{border:0;background:var(--brand);color:var(--on);font-weight:600}
+button.alt{background:transparent;color:var(--ink);border:1px solid #888}
+nav{display:flex;gap:6px;overflow-x:auto}nav button{width:auto;flex:none}
+</style></head><body><main id="app">Loading…</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const sb=supabase.createClient('https://jqgzpdpuvlpejvamwfge.supabase.co','sb_publishable_Ze_HOtqaMPM59mPynK7etQ_Zn7V3LK-');
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const card=(t,b)=>`<section><h2>${t}</h2>${b}</section>`;
+let user=null,tab='Home',signup=true;
+function auth(msg=''){
+$('app').innerHTML=`<header><h1>Grace Church</h1></header>`+card(signup?'Create account':'Log in',
+`${signup?'<input id="n" placeholder="Full name">':''}<input id="e" type="email" placeholder="Email"><input id="p" type="password" placeholder="Password (6 or more)"><p role="alert">${esc(msg)}</p><button id="go">${signup?'Create account':'Log in'}</button><button class="alt" id="sw">${signup?'I already have an account':'Create a new account'}</button>`);
+$('sw').onclick=()=>{signup=!signup;auth()};
+$('go').onclick=async()=>{
+const email=$('e').value.trim(),password=$('p').value,name=signup?$('n').value.trim():'';
+if(signup&&!name)return auth('Enter your name.');
+const {data,error}=signup?await sb.auth.signUp({email,password,options:{data:{name}}}):await sb.auth.signInWithPassword({email,password});
+if(error)return auth(error.message);
+if(!data.session){signup=false;return auth('Check your email to confirm, then log in.')}
+user=data.user;dash()}}
+async function run(q){const {data,error}=await q;if(error){alert(error.message);throw error}return data}
+async function dash(){
+let h='';
+if(tab==='Home')h=card('Service times','<p>Sunday worship, 8:00 am<br>Wednesday Bible study, 6:00 pm<br>Friday prayers, 6:00 pm</p>');
+if(tab==='Feed'){const posts=await run(sb.from('posts').select('*,likes(user_id)').order('id',{ascending:false}).limit(50));
+h=card('Share something','<textarea id="t" rows="3"></textarea><button id="add">Post</button>')+posts.map(x=>{const mine=x.likes.some(l=>l.user_id===user.id);return card(esc(x.name||'Member'),`<p>${esc(x.body)}</p><button class="alt" data-like="${x.id}" data-mine="${mine?1:''}">${mine?'You said Amen':'Say Amen'} (${x.likes.length})</button>`)}).join('')}
+const kind={Events:'rsvp',Prayer:'prayer',Giving:'pledge'}[tab];
+if(kind){const rows=await run(sb.from('items').select('*').eq('kind',kind).order('id',{ascending:false}));
+if(tab==='Events')h=['Youth fellowship','Christmas carol','Crossover night'].map(t=>card(t,`<button data-ev="${t}">${rows.some(r=>r.body===t)?'You are attending (tap to cancel)':'I will attend'}</button>`)).join('');
+else h=card(tab==='Prayer'?'Prayer request':'Record a pledge (no money moves)',`${tab==='Prayer'?'<textarea id="t" rows="3"></textarea>':'<input id="t" type="number" min="1" placeholder="Amount (₦)">'}<button id="add">Save</button>${rows.map(r=>`<p>${tab==='Giving'?'₦':''}${esc(r.body)}</p>`).join('')}`)}
+$('app').innerHTML=`<header><h1>Welcome, ${esc(user.user_metadata.name)}</h1></header><nav>${['Home','Feed','Events','Prayer','Giving'].map(x=>`<button class="${x===tab?'':'alt'}" data-tab="${x}">${x}</button>`).join('')}</nav>${h}<button class="alt" id="out">Log out</button>`;
+const each=(s,f)=>document.querySelectorAll(s).forEach(b=>b.onclick=async()=>{b.disabled=true;try{await f(b.dataset)}finally{dash()}});
+each('[data-tab]',d=>tab=d.tab);
+each('[data-like]',d=>run(d.mine?sb.from('likes').delete().match({post_id:d.like,user_id:user.id}):sb.from('likes').insert({post_id:d.like})));
+each('[data-ev]',async d=>{const q={kind:'rsvp',body:d.ev};const old=await run(sb.from('items').select('id').match(q));await run(old.length?sb.from('items').delete().match(q):sb.from('items').insert(q))});
+if($('add'))$('add').onclick=async()=>{const v=$('t').value.trim();if(!v)return;$('add').disabled=true;try{await run(kind?sb.from('items').insert({kind,body:v}):sb.from('posts').insert({body:v}))}finally{dash()}};
+$('out').onclick=async()=>{await sb.auth.signOut();user=null;signup=false;tab='Home';auth()}}
+sb.auth.getSession().then(({data})=>{user=data.session?.user;user?dash():auth()});
+</script></body></html>
